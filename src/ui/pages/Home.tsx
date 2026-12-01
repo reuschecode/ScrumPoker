@@ -1,8 +1,8 @@
 import { AvatarPreview } from '@/ui/components/shell/AvatarPreview'
 import { useRef, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion, useReducedMotion, type Variants } from 'framer-motion'
-import { Clock, Crown, Hash, LogIn, Plus, UserRound, Users, X } from 'lucide-react'
+import { Clock, Crown, Hash, LogIn, Plus, RadioTower, UserRound, Users, X } from 'lucide-react'
 import { LIMITS, type DeckId } from '@/domain/types'
 import { DECK_LIST } from '@/domain/deck'
 import { TransportError } from '@/net/protocol'
@@ -329,9 +329,16 @@ export function Home() {
           </motion.section>
         )}
 
-        <motion.p variants={item} className="text-center text-xs text-ink-3">
-          La mesa vive en el navegador de quien la crea: sin cuentas ni servidores. Comparte el código y a puntuar.
-        </motion.p>
+        <motion.footer variants={item} className="flex flex-col items-center gap-2 text-center text-xs text-ink-3">
+          <p>La mesa vive en el navegador de quien la crea: sin cuentas ni servidores. Comparte el código y a puntuar.</p>
+          <Link
+            to="/diagnostico"
+            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-semibold text-ink-2 transition-colors hover:text-accent"
+          >
+            <RadioTower className="size-3.5" strokeWidth={1.75} aria-hidden />
+            Diagnóstico de red
+          </Link>
+        </motion.footer>
       </motion.div>
     </PageTransition>
   )
