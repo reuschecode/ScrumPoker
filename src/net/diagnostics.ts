@@ -15,15 +15,31 @@ export interface LastFailure {
   at: number
 }
 
+/** Resultado de probar una URL ICE por separado (p. ej. `turns:…:443?transport=tcp`). */
+export interface RouteCheck {
+  url: string
+  kind: 'stun' | 'turn'
+  /** Etiqueta corta: "TURN TLS 443", "STUN UDP 3478"… */
+  label: string
+  ok: boolean
+  /** Tipos de candidato que produjo (host, srflx, relay). */
+  candidateTypes: string[]
+  /** true si la recolección terminó antes del límite; false si se agotó el tiempo. */
+  completed: boolean
+  ms: number
+}
+
 export interface NetworkCheck {
   /** ¿Se alcanza el servidor de señalización de PeerJS? */
   signaling: 'ok' | 'blocked'
   /** ¿Se obtuvo un candidato STUN (IP pública)? */
   stun: 'ok' | 'none'
-  /** ¿Hay TURN configurado y responde? */
+  /** ¿Hay TURN configurado y responde por alguna ruta? */
   turn: 'ok' | 'blocked' | 'not-configured'
   provider: string
   candidateTypes: string[]
+  /** Cada URL TURN/STUN probada por separado: dice qué puertos y transportes deja pasar la red. */
+  routes: RouteCheck[]
   durationMs: number
 }
 
@@ -38,7 +54,7 @@ interface DiagnosticsStore {
 
 const SIGNALING_PROBE_URL = 'https://0.peerjs.com/peerjs/id'
 const PROBE_TIMEOUT_MS = 5000
-const GATHER_TIMEOUT_MS = 6000
+const GATHER_TIMEOUT_MS = 8000
 
 async function probeSignaling(): Promise<'ok' | 'blocked'> {
   try {
@@ -51,16 +67,18 @@ async function probeSignaling(): Promise<'ok' | 'blocked'> {
 }
 
 /** Reúne candidatos ICE como haría una llamada real y devuelve sus tipos (host, srflx, relay). */
-async function gatherCandidateTypes(iceServers: RTCIceServer[]): Promise<string[]> {
-  if (typeof RTCPeerConnection === 'undefined') return []
+async function gather(iceServers: RTCIceServer[]): Promise<{ types: string[]; completed: boolean }> {
+  if (typeof RTCPeerConnection === 'undefined') return { types: [], completed: false }
   const pc = new RTCPeerConnection({ iceServers })
   const types = new Set<string>()
+  let completed = false
   try {
     pc.createDataChannel('probe')
     const done = new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, GATHER_TIMEOUT_MS)
       pc.onicecandidate = (ev) => {
         if (!ev.candidate) {
+          completed = true
           clearTimeout(timer)
           resolve()
           return
@@ -76,7 +94,43 @@ async function gatherCandidateTypes(iceServers: RTCIceServer[]): Promise<string[
   } finally {
     pc.close()
   }
-  return [...types]
+  return { types: [...types], completed }
+}
+
+/** "turns:turn.cloudflare.com:443?transport=tcp" → "TURN TLS 443". */
+export function describeIceUrl(url: string): { kind: 'stun' | 'turn'; label: string } {
+  const m = /^(stuns?|turns?):([^:?]+)(?::(\d+))?(?:\?transport=(udp|tcp))?/i.exec(url)
+  if (!m) return { kind: url.startsWith('turn') ? 'turn' : 'stun', label: url }
+  const scheme = m[1].toLowerCase()
+  const kind = scheme.startsWith('turn') ? 'turn' : 'stun'
+  const secure = scheme.endsWith('s')
+  const transport = secure ? 'TLS' : (m[4] ?? 'udp').toUpperCase()
+  const port = m[3] ?? (secure ? '5349' : '3478')
+  return { kind, label: `${kind.toUpperCase()} ${transport} ${port}` }
+}
+
+/** Prueba cada URL por separado para saber qué puertos y transportes deja pasar la red. */
+async function checkRoutes(iceServers: RTCIceServer[]): Promise<RouteCheck[]> {
+  const jobs: Array<Promise<RouteCheck>> = []
+  for (const server of iceServers) {
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls]
+    for (const url of urls) {
+      const { kind, label } = describeIceUrl(url)
+      const started = Date.now()
+      jobs.push(
+        gather([{ ...server, urls: [url] }]).then(({ types, completed }) => ({
+          url,
+          kind,
+          label,
+          ok: types.includes(kind === 'turn' ? 'relay' : 'srflx'),
+          candidateTypes: types,
+          completed,
+          ms: Date.now() - started,
+        })),
+      )
+    }
+  }
+  return Promise.all(jobs)
 }
 
 export const useDiagnostics = create<DiagnosticsStore>((set, get) => ({
@@ -91,13 +145,16 @@ export const useDiagnostics = create<DiagnosticsStore>((set, get) => ({
     const started = Date.now()
     try {
       const [signaling, ice] = await Promise.all([probeSignaling(), getIceConfig()])
-      const candidateTypes = await gatherCandidateTypes(ice.iceServers)
+      const routes = await checkRoutes(ice.iceServers)
+      const candidateTypes = [...new Set(routes.flatMap((r) => r.candidateTypes))]
+      const turnRoutes = routes.filter((r) => r.kind === 'turn')
       const check: NetworkCheck = {
         signaling,
-        stun: candidateTypes.includes('srflx') ? 'ok' : 'none',
-        turn: !ice.hasTurn ? 'not-configured' : candidateTypes.includes('relay') ? 'ok' : 'blocked',
+        stun: routes.some((r) => r.kind === 'stun' && r.ok) ? 'ok' : 'none',
+        turn: turnRoutes.length === 0 ? 'not-configured' : turnRoutes.some((r) => r.ok) ? 'ok' : 'blocked',
         provider: ice.provider,
         candidateTypes,
+        routes,
         durationMs: Date.now() - started,
       }
       set({ check })

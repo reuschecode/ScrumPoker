@@ -54,6 +54,7 @@ export function ConnectionDiagnostics({ code }: { code: string }) {
         ? [
             `Señalización: ${check.signaling} · STUN: ${check.stun} · TURN: ${check.turn} (${check.provider})`,
             `Candidatos ICE: ${check.candidateTypes.join(', ') || 'ninguno'} · ${check.durationMs} ms`,
+            ...check.routes.map((r) => `  ${r.label}: ${r.ok ? 'OK' : 'sin respuesta'}${r.completed ? '' : ' (tiempo agotado)'} · ${r.ms} ms`),
           ]
         : ['Comprobación de red: no ejecutada']),
       `Navegador: ${navigator.userAgent}`,
@@ -108,6 +109,21 @@ export function ConnectionDiagnostics({ code }: { code: string }) {
                 ))}
               </ul>
               <p className="text-ink-2">{summarize(check)}</p>
+              {check.routes.length > 0 && (
+                <details className="mt-1">
+                  <summary className="cursor-pointer text-ink-3 hover:text-ink-2">Detalle por ruta</summary>
+                  <ul className="mt-1 flex flex-col gap-0.5">
+                    {check.routes.map((r) => (
+                      <li key={r.url} className="flex items-center justify-between gap-3 font-mono text-[11px]">
+                        <span className="text-ink-2">{r.label}</span>
+                        <span className={r.ok ? 'text-mint' : 'text-ink-3'}>
+                          {r.ok ? 'OK' : r.completed ? 'sin respuesta' : 'sin respuesta (tiempo agotado)'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </div>
           )}
 
