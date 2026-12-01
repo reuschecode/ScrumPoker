@@ -112,9 +112,13 @@ export function describeIceUrl(url: string): { kind: 'stun' | 'turn'; label: str
 /** Prueba cada URL por separado para saber qué puertos y transportes deja pasar la red. */
 async function checkRoutes(iceServers: RTCIceServer[]): Promise<RouteCheck[]> {
   const jobs: Array<Promise<RouteCheck>> = []
+  // La misma URL puede venir en la lista fija de STUN y en la respuesta del proveedor.
+  const seen = new Set<string>()
   for (const server of iceServers) {
     const urls = Array.isArray(server.urls) ? server.urls : [server.urls]
     for (const url of urls) {
+      if (seen.has(url)) continue
+      seen.add(url)
       const { kind, label } = describeIceUrl(url)
       const started = Date.now()
       jobs.push(
