@@ -14,6 +14,7 @@ import type {
   SessionSnapshot,
 } from '@/net/protocol'
 import { PROTOCOL_VERSION, TransportError, isHostMessage } from '@/net/protocol'
+import { useDiagnostics } from '@/net/diagnostics'
 import { isDomainEventList, isTableState } from '@/domain/validate'
 import { eventBus } from '@/store/eventBus'
 import type { EventBus, EventListener } from '@/store/types'
@@ -180,10 +181,16 @@ export class ClientSession implements Session {
       conn = await this.transport.connect(this.code)
     } catch (err) {
       const code = err instanceof TransportError ? err.code : 'network'
+      const message = err instanceof Error && err.message ? err.message : 'No se pudo conectar con la mesa'
+      useDiagnostics.getState().recordFailure({
+        stage: err instanceof TransportError && err.stage ? err.stage : code === 'not-found' ? 'host' : 'signaling',
+        code,
+        message,
+      })
       if (code === 'unsupported' || (mode === 'initial' && code === 'network')) {
         this.terminate(
           'error',
-          { code, message: err instanceof Error && err.message ? err.message : 'No se pudo conectar con la mesa' },
+          { code, message },
           'fatal',
         )
         return 'fatal'
@@ -202,6 +209,7 @@ export class ClientSession implements Session {
     const outcome = new Promise<AttemptOutcome>((resolve) => {
       this.pendingWelcome = resolve
       this.welcomeTimer = setTimeout(() => {
+        useDiagnostics.getState().recordFailure({ stage: 'welcome', code: 'timeout', message: 'El anfitrión no respondió' })
         this.detachConn(true)
         this.settleWelcome('retry')
       }, WELCOME_TIMEOUT_MS)
@@ -238,6 +246,7 @@ export class ClientSession implements Session {
     this.lastActivity = this.now()
     switch (raw.t) {
       case 'welcome':
+        useDiagnostics.getState().clearFailure()
         if (!isTableState(raw.state)) return // sin welcome válido, el intento acaba por timeout
         this.reconnectAttempt = 0
         this.setSnap({ status: 'connected', state: raw.state })

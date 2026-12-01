@@ -4,6 +4,8 @@ import { ArrowLeft, Ban, DoorClosed, LoaderCircle, RefreshCw, TriangleAlert, Unp
 import type { ConnectionStatus } from '@/net/protocol'
 import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives'
+import { ConnectionDiagnostics } from './ConnectionDiagnostics'
+import { useDiagnostics, type FailureStage } from '@/net/diagnostics'
 
 export interface StatusOverlayProps {
   status: ConnectionStatus
@@ -33,7 +35,7 @@ const toneRing: Record<Tone, string> = {
   danger: 'bg-danger-soft text-danger',
 }
 
-function contentFor(status: ConnectionStatus, code: string, errorMessage?: string | null): Content | null {
+function contentFor(status: ConnectionStatus, code: string, errorMessage: string | null | undefined, stage: FailureStage | null): Content | null {
   switch (status) {
     case 'idle':
     case 'connecting':
@@ -46,12 +48,22 @@ function contentFor(status: ConnectionStatus, code: string, errorMessage?: strin
         busy: true,
       }
     case 'not-found':
+      // El mismo estado final tiene causas distintas; el diagnóstico sabe en qué etapa se quedó.
       return {
         key: 'not-found',
         icon: <Unplug className="size-7" strokeWidth={1.75} aria-hidden />,
-        title: 'Esta mesa no existe o el anfitrión no está conectado',
+        title:
+          stage === 'ice'
+            ? 'No se pudo abrir la conexión con la mesa'
+            : stage === 'welcome'
+              ? 'El anfitrión no respondió'
+              : 'Esta mesa no existe o el anfitrión no está conectado',
         description:
-          'Pide a quien creó la mesa que vuelva a abrir su enlace. Si eres tú, entra desde el navegador donde la creaste para reanudarla.',
+          stage === 'ice'
+            ? 'La mesa existe, pero tu red no deja pasar la conexión WebRTC. Suele ocurrir en oficinas y VPN; el diagnóstico de abajo lo detalla.'
+            : stage === 'welcome'
+              ? 'Llegaste hasta el anfitrión, pero su navegador no contestó. Pídele que traiga la pestaña al frente y vuelve a intentarlo.'
+              : 'Pide a quien creó la mesa que vuelva a abrir su enlace. Si eres tú, entra desde el navegador donde la creaste para reanudarla.',
         tone: 'warn',
         retry: true,
         home: true,
@@ -93,7 +105,8 @@ function contentFor(status: ConnectionStatus, code: string, errorMessage?: strin
 /** Cubre la columna principal según el estado de conexión (no cubre el panel lateral). */
 export function StatusOverlay({ status, code, errorMessage, onHome, onRetry }: StatusOverlayProps) {
   const reduce = useReducedMotion() ?? false
-  const content = contentFor(status, code, errorMessage)
+  const stage = useDiagnostics((s) => s.lastFailure?.stage ?? null)
+  const content = contentFor(status, code, errorMessage, stage)
   const titleId = useId()
   const descriptionId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
@@ -156,6 +169,7 @@ export function StatusOverlay({ status, code, errorMessage, onHome, onRetry }: S
                 )}
               </div>
             )}
+            {(content.key === 'not-found' || content.key === 'error') && <ConnectionDiagnostics code={code} />}
           </motion.div>
         </motion.div>
       )}

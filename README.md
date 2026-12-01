@@ -65,6 +65,28 @@ npm run build
 
 Otros scripts: `npm run typecheck`, `npm test`, `npm run preview`.
 
+## Redes corporativas y servidor TURN
+
+WebRTC conecta directo entre navegadores, y muchas oficinas bloquean el tráfico UDP que necesita. Para
+esos casos la app admite un servidor **TURN**, que encamina la conexión por TCP (puerto 443). Las
+credenciales las entrega `GET /api/turn` ([api/turn.ts](api/turn.ts)), una función de Vercel sin estado
+que las genera o las lee de variables de entorno, para que nunca viajen en el frontend. Sin configurar,
+la app funciona solo con STUN, como hasta ahora.
+
+Proveedores admitidos (variables en Vercel, o en `.env.local` para `npm run dev`; ver
+[.env.example](.env.example)):
+
+| Proveedor | Variables | Credenciales |
+|---|---|---|
+| Cloudflare TURN | `CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_API_TOKEN` | temporales (2 h), generadas por API |
+| coturn propio | `TURN_URLS`, `TURN_SECRET` [, `TURN_USERNAME`] | temporales (1 h), HMAC del secreto |
+| Fijas (p. ej. Metered) | `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL` | las que des; quedan expuestas al cliente |
+
+Para forzar que una conexión pase por TURN y comprobar que funciona, abre la mesa con `?relay` en la
+URL. Si una conexión falla, el aviso de error incluye un **Diagnóstico de conexión**: dice en qué paso
+se quedó (señalización, anfitrión ausente o canal WebRTC) y comprueba señalización, STUN y TURN desde
+esa red, con un botón para copiar el informe.
+
 ## Despliegue en Vercel
 
 El proyecto ya incluye `vercel.json`, así que no hace falta configurar nada ni definir variables de
@@ -82,7 +104,7 @@ Compila con Node 22. Vercel solo sirve archivos estáticos: las mesas siguen viv
 quien las crea, y los enlaces `/t/CÓDIGO` se resuelven hacia la app. La señalización usa el servidor
 público de PeerJS, que no ofrece garantías de disponibilidad.
 
-WebRTC puede fallar entre redes muy restrictivas, porque no hay un servidor TURN configurado.
+Entre redes muy restrictivas hace falta configurar un servidor TURN (sección anterior).
 
 ## Cómo funciona
 

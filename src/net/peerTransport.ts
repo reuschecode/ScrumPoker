@@ -6,7 +6,8 @@
  */
 import Peer, { type DataConnection } from 'peerjs'
 import type { ClientTransport, Conn, HostTransport, TransportErrorCode } from '@/net/protocol'
-import { TransportError } from '@/net/protocol'
+import { TransportError, type FailureStage } from '@/net/protocol'
+import { peerRtcConfig } from '@/net/iceServers'
 
 const PEER_ID_PREFIX = 'scrumpoker-'
 const OPEN_TIMEOUT_MS = 10_000
@@ -23,6 +24,11 @@ function ensureSupported(): void {
   if (typeof RTCPeerConnection === 'undefined') {
     throw new TransportError('unsupported', 'Este navegador no soporta WebRTC')
   }
+}
+
+/** Un error del propio Peer llega del servidor de señalización, salvo 'peer-unavailable' (no hay anfitrión). */
+function stageForPeerError(type: string): FailureStage {
+  return type === 'peer-unavailable' ? 'host' : 'signaling'
 }
 
 function mapPeerError(type: string, side: 'host' | 'client'): TransportErrorCode {
@@ -148,19 +154,12 @@ export class PeerHostTransport implements HostTransport {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectAttempt = 0
 
-  listen(code: string, onConnection: (conn: Conn) => void): Promise<void> {
+  async listen(code: string, onConnection: (conn: Conn) => void): Promise<void> {
+    ensureSupported()
+    if (this.peer) throw new Error('listen() ya fue llamado')
+    const config = await peerRtcConfig()
     return new Promise<void>((resolve, reject) => {
-      try {
-        ensureSupported()
-      } catch (err) {
-        reject(err)
-        return
-      }
-      if (this.peer) {
-        reject(new Error('listen() ya fue llamado'))
-        return
-      }
-      const peer = new Peer(peerIdFor(code))
+      const peer = new Peer(peerIdFor(code), { config })
       this.peer = peer
       let settled = false
       // Mientras no esté listo, cualquier fallo destruye el peer y rechaza listen().
@@ -238,27 +237,26 @@ export class PeerHostTransport implements HostTransport {
 }
 
 export class PeerClientTransport implements ClientTransport {
-  connect(code: string): Promise<Conn> {
+  async connect(code: string): Promise<Conn> {
+    ensureSupported()
+    const config = await peerRtcConfig()
     return new Promise<Conn>((resolve, reject) => {
-      try {
-        ensureSupported()
-      } catch (err) {
-        reject(err)
-        return
-      }
-      const peer = new Peer()
+      const peer = new Peer({ config })
       let settled = false
-      const fail = (codeErr: TransportErrorCode, detail: string) => {
+      // Hasta el 'open' del peer el problema es la señalización; después, el canal WebRTC (ICE).
+      let stage: FailureStage = 'signaling'
+      const fail = (codeErr: TransportErrorCode, detail: string, at: FailureStage = stage) => {
         if (settled) return
         settled = true
         clearTimeout(timer)
         peer.destroy()
-        reject(new TransportError(codeErr, describe(codeErr, detail)))
+        reject(new TransportError(codeErr, describe(codeErr, detail), at))
       }
       const timer = setTimeout(() => fail('timeout', ''), OPEN_TIMEOUT_MS)
 
       peer.on('open', () => {
         if (settled) return
+        stage = 'ice'
         const dc = peer.connect(peerIdFor(code), { ...CONNECT_OPTIONS })
         dc.on('open', () => {
           if (settled) return
@@ -266,10 +264,10 @@ export class PeerClientTransport implements ClientTransport {
           clearTimeout(timer)
           resolve(new PeerConn(dc, () => peer.destroy()))
         })
-        dc.on('error', (err) => fail('network', err.message))
-        dc.on('close', () => fail('network', 'La conexión se cerró antes de abrirse'))
+        dc.on('error', (err) => fail('network', err.message, 'ice'))
+        dc.on('close', () => fail('network', 'La conexión se cerró antes de abrirse', 'ice'))
       })
-      peer.on('error', (err) => fail(mapPeerError(err.type, 'client'), err.message))
+      peer.on('error', (err) => fail(mapPeerError(err.type, 'client'), err.message, stageForPeerError(err.type)))
     })
   }
 }

@@ -56,10 +56,15 @@ export type TransportKind = 'local' | 'peer'
 
 export type TransportErrorCode = 'code-taken' | 'not-found' | 'network' | 'unsupported' | 'timeout'
 
+/** Etapa en la que se quedó un intento de conexión (para el diagnóstico de red). */
+export type FailureStage = 'signaling' | 'host' | 'ice' | 'welcome'
+
 export class TransportError extends Error {
   constructor(
     public readonly code: TransportErrorCode,
     message?: string,
+    /** Dónde falló: sin llegar al servidor de señalización, sin anfitrión, o sin abrir el canal WebRTC. */
+    public readonly stage?: FailureStage,
   ) {
     super(message ?? code)
     this.name = 'TransportError'
